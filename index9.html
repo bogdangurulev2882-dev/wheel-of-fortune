@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Escape Room — Колесо фортуны</title>
+<style>
+  :root{ --orange:#ff7f00; --orange-weak:#ffa64d; --bg:#0b0b0b }
+  *{box-sizing:border-box}
+  body{ margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:var(--bg); color:#fff; font-family:Arial, Helvetica, sans-serif; overflow:hidden }
+
+  .smoke-layer{ position:absolute; inset:-30%; width:160%; height:160%; pointer-events:none; filter:blur(30px); opacity:0.4; mix-blend-mode:screen }
+  .smoke-layer.layer1{ background: radial-gradient(circle at 20% 30%, rgba(255,127,0,0.08), transparent 12%), radial-gradient(circle at 80% 70%, rgba(255,255,255,0.03), transparent 18%); animation: drift1 70s linear infinite }
+  .smoke-layer.layer2{ background: radial-gradient(circle at 70% 20%, rgba(255,127,0,0.06), transparent 10%), radial-gradient(circle at 30% 80%, rgba(255,255,255,0.02), transparent 14%); animation: drift2 95s linear infinite; opacity:0.28 }
+  @keyframes drift1{ from{ transform:translate(-8%,0) } to{ transform:translate(10%,-10%) } }
+  @keyframes drift2{ from{ transform:translate(6%,6%) } to{ transform:translate(-12%,-6%) } }
+
+  .container{ position:relative; width:540px; max-width:95vw; padding:30px; display:flex; flex-direction:column; align-items:center; gap:18px; z-index:2 }
+  h1{ margin:0; color:var(--orange); letter-spacing:0.6px }
+
+  .wheel-wrap{ position:relative; width:480px; max-width:88vw; height:480px; display:flex; align-items:center; justify-content:center }
+
+  #pointer {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 10px);
+  transform: translateY(-50%) rotate(90deg);
+  width: 0;
+  height: 0;
+  border-left: 22px solid transparent;
+  border-right: 22px solid transparent;
+  border-top: 34px solid black;
+  z-index: 6;
+}
+
+#pointer::after {
+  content: '';
+  position: absolute;
+  left: -20px;
+  top: -30px;
+  width: 0;
+  height: 0;
+  border-left: 20px solid transparent;
+  border-right: 20px solid transparent;
+  border-top: 30px solid var(--orange);
+}
+
+  #wheelCanvas{ width:100%; height:100%; border-radius:50%; border:6px solid #000; box-shadow:0 0 40px rgba(255,127,0,0.08); background: radial-gradient(circle at 30% 30%, rgba(255,127,0,0.02), transparent 8%), rgba(0,0,0,0.6) }
+
+  #spinBtn{ margin-top:6px; padding:14px 26px; background:var(--orange); color:#111; border:none; border-radius:10px; font-weight:800; font-size:18px; cursor:pointer; box-shadow:0 8px 24px rgba(255,127,0,0.18) }
+  #spinBtn:hover{ animation:pulse 1.6s infinite; color:#fff; background:var(--orange-weak); box-shadow:0 0 30px rgba(255,127,0,0.45) }
+  @keyframes pulse{ 0%{ box-shadow:0 6px 18px rgba(255,127,0,0.2) } 50%{ box-shadow:0 12px 44px rgba(255,127,0,0.45) } 100%{ box-shadow:0 6px 18px rgba(255,127,0,0.2) } }
+
+  #prizeModal{ position:fixed; inset:0; display:flex; justify-content:center; align-items:center; background:rgba(0,0,0,0.6); visibility:hidden; opacity:0; transition:opacity .25s ease; z-index:20 }
+  #prizeModal.show{ visibility:visible; opacity:1 }
+  .modal-box{ background:#070707; border-radius:14px; border:2px solid var(--orange); padding:26px 34px; text-align:center; box-shadow:0 0 30px rgba(255,127,0,0.12) }
+  .modal-box h2{ margin:0; font-size:26px; color:var(--orange) }
+  .modal-box p{ margin:8px 0 0 0; font-size:13px; color:#ddd }
+  .modal-box button{ margin-top:12px; padding:8px 18px; border-radius:8px; border:none; font-weight:700; background:var(--orange); color:#111; cursor:pointer }
+
+  .confetti-piece{ position:fixed; width:10px; height:14px; pointer-events:none; z-index:30 }
+
+  #spinCount{ margin-top:6px; font-size:14px; color:#ffa64d }
+
+  @media(max-width:520px){ .container{ padding:8px } .wheel-wrap{ width:340px; height:340px } #pointer{ top:calc(50% - 170px - 12px) } }
+</style>
+</head>
+<body>
+  <div class="smoke-layer layer1"></div>
+  <div class="smoke-layer layer2"></div>
+  <div class="container">
+    <h1>Колесо фортуни</h1>
+    <div class="wheel-wrap">
+      <div id="pointer" aria-hidden="true"></div>
+      <canvas id="wheelCanvas" width="480" height="480" role="img" aria-label="Колесо фортуны"></canvas>
+    </div>
+    <button id="spinBtn">Escape Room</button>
+    <div id="result" aria-live="polite"></div>
+    <p id="spinCount">Прокрутов: 0</p>
+  </div>
+
+  <div id="prizeModal" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h2 id="prizeText">Приз</h2>
+      <p>Зроби скріншот</p>
+      <button id="closeModalBtn">OK</button>
+    </div>
+  </div>
+
+<script>
+let spinCounter = 0; // will be loaded from localStorage after DOM refs
+
+// ====== Параметры призов и веса (0 = никогда не выпадает) ======
+const prizes = [
+  { text: 'Комлімент від адміна', weight: 0.35 },
+  { text: 'Солодкий приз', weight: 0.25 },
+  { text: 'Безкоштовний учасник', weight: 0.18 },
+  { text: '5% знижка', weight: 0.12 },
+  { text: '100% знижка', weight: 0.0 },
+  { text: '10% знижка', weight: 0.1 },
+  { text: 'Другий шанс', weight: 0.0 }, // спец. слот для первой попытки
+  { text: '15% знижка', weight: 0.1 }
+];
+
+// ====== Логика для специальных условий ======
+let maxSpins = 2; // всего 2 прокрута
+
+function pickCustomIndex() {
+  // если прокрут уже был дважды — запрещаем
+  if (spinCounter >= maxSpins) return -1;
+
+  // первый прокрут всегда "Другий шанс"
+  if (spinCounter === 0) {
+    return prizes.findIndex(p => p.text === 'Другий шанс');
+  }
+
+  // второй прокрут — любое, кроме суперприза и "Другий шанс"
+  if (spinCounter === 1) {
+    const filtered = prizes
+      .map((p, i) => ({ ...p, i }))
+      .filter(p => p.text !== '100% знижка' && p.text !== 'Другий шанс');
+    const choice = filtered[Math.floor(Math.random() * filtered.length)];
+    return choice.i;
+  }
+
+  return -1;
+}
+
+// DOM refs
+const canvas = document.getElementById('wheelCanvas');
+const ctx = canvas.getContext('2d');
+const spinBtn = document.getElementById('spinBtn');
+const resultEl = document.getElementById('result');
+const modal = document.getElementById('prizeModal');
+const prizeText = document.getElementById('prizeText');
+const closeModalBtn = document.getElementById('closeModalBtn');
+const spinCountEl = document.getElementById('spinCount');
+
+const W = canvas.width, H = canvas.height;
+const cx = W/2, cy = H/2, radius = Math.min(W,H)/2 - 8;
+const segmentCount = prizes.length;
+const degPer = 360 / segmentCount;
+const radPer = degPer * Math.PI / 180;
+
+// load persisted counter (after spinCountEl is available)
+if (localStorage.getItem('spinCounter')) {
+  const parsed = parseInt(localStorage.getItem('spinCounter'), 10);
+  if (!Number.isNaN(parsed)) spinCounter = parsed;
+}
+spinCountEl.textContent = `Прокрутов: ${spinCounter}`;
+
+// AudioContext & sounds (оставлено как было)
+let audioCtx = null;
+function ensureAudioCtx(){ if(!audioCtx){ audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } if(audioCtx.state==='suspended') audioCtx.resume(); }
+function playTick(){ try{
+  ensureAudioCtx();
+  const now = audioCtx.currentTime;
+  const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+  o.type='square'; o.frequency.setValueAtTime(1200, now);
+  g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.07, now+0.002); g.gain.exponentialRampToValueAtTime(0.0001, now+0.06);
+  o.connect(g); g.connect(audioCtx.destination); o.start(now); o.stop(now+0.07);
+}catch(e){} }
+function playWin(){ try{
+  ensureAudioCtx();
+  const now = audioCtx.currentTime;
+  const notes = [880,1100,1320];
+  notes.forEach((f,i)=>{
+    const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+    o.type='sine'; o.frequency.setValueAtTime(f, now + i*0.12);
+    g.gain.setValueAtTime(0.0001, now + i*0.12); g.gain.exponentialRampToValueAtTime(0.12, now + i*0.12 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + i*0.12 + 0.46);
+    o.connect(g); g.connect(audioCtx.destination); o.start(now + i*0.12); o.stop(now + i*0.12 + 0.6);
+  });
+}catch(e){} }
+
+// Отрисовка колеса (с обрезкой/переносом длинных меток)
+let currentDeg = 0;
+function drawWheel(deg = currentDeg){
+  ctx.clearRect(0,0,W,H);
+  ctx.save();
+  ctx.translate(cx,cy);
+  for(let i=0;i<segmentCount;i++){
+    const start = (deg + i*degPer) * Math.PI/180;
+    const end = start + radPer;
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.arc(0,0,radius,start,end,false); ctx.closePath();
+    ctx.fillStyle = i%2===0 ? '#ff7f00' : '#0b0b0b';
+    ctx.fill();
+    ctx.lineWidth = 0.8; ctx.strokeStyle = '#111'; ctx.stroke();
+
+    // текст
+    ctx.save();
+    const textAngle = start + radPer/2;
+    const tx = Math.cos(textAngle) * (radius * 0.62);
+    const ty = Math.sin(textAngle) * (radius * 0.62);
+    ctx.translate(tx, ty);
+    ctx.rotate(textAngle + Math.PI/2);
+    ctx.fillStyle = i%2===0 ? '#111' : '#ffbe7a';
+    ctx.font = 'bold 14px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // добавляем маркеры частоты/редкости
+    let label = prizes[i].text;
+    if (prizes[i].weight === Math.max(...prizes.map(p=>p.weight))) label += ' •';
+    else if (prizes[i].weight === 0) label += ' ✶';
+
+    // разбиваем по словам и рисуем каждое слово на своей строке
+    const words = label.split(' ');
+    if (words.length > 1) {
+      const lineHeight = 15;
+      for (let j = 0; j < words.length; j++) {
+        ctx.fillText(words[j], 0, (j - (words.length - 1) / 2) * lineHeight);
+      }
+    } else {
+      ctx.fillText(label, 0, 0);
+    }
+
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // центр
+  ctx.beginPath(); ctx.arc(cx,cy,48,0,Math.PI*2); ctx.fillStyle='#070707'; ctx.fill();
+  ctx.lineWidth=3; ctx.strokeStyle='rgba(255,127,0,0.25)'; ctx.stroke();
+}
+drawWheel(0);
+
+function pickWeightedIndex(){ const total = prizes.reduce((s,p)=>s+p.weight,0); if(total <= 0) return -1; let r = Math.random() * total; for(let i=0;i<prizes.length;i++){ r -= prizes[i].weight; if(r < 0) return i; } return prizes.length-1; }
+
+// confetti
+function burstConfetti(cxWin, cyWin){
+  const colors = ['#ff7f00','#ffd100','#ff4d4d','#4dffb3','#66b3ff'];
+  const pieces = 36;
+  for(let i=0;i<pieces;i++){
+    const el = document.createElement('div');
+    el.className='confetti-piece';
+    el.style.background = colors[i%colors.length];
+    el.style.left = cxWin + 'px';
+    el.style.top = cyWin + 'px';
+    el.style.width = (6 + Math.random()*8) + 'px';
+    el.style.height = (8 + Math.random()*10) + 'px';
+    document.body.appendChild(el);
+    const angle = (Math.PI*2) * (i/pieces) + (Math.random()*0.7 - 0.35);
+    const speed = 180 + Math.random()*240;
+    const rot = (Math.random()*720) * (Math.random() < 0.5 ? -1 : 1);
+    const start = performance.now();
+    const dur = 1800 + Math.random()*900;
+    (function frame(now){
+      const t = Math.min(1,(now-start)/dur);
+      const e = 1 - Math.pow(1-t,3);
+      const x = cxWin + Math.cos(angle)*speed*e;
+      const y = cyWin + Math.sin(angle)*speed*e + 0.5*800*(t*t);
+      el.style.transform = `translate(${x-cxWin}px, ${y-cyWin}px) rotate(${rot*e}deg)`;
+      el.style.opacity = `${1 - e}`;
+      if(t < 1) requestAnimationFrame(frame);
+      else el.remove();
+    })(performance.now());
+  }
+}
+
+// ====== Обновление и хранение счётчика в localStorage ======
+function updateSpinCounter(){
+  spinCounter++;
+  spinCountEl.textContent = `Прокрутов: ${spinCounter}`;
+  try { localStorage.setItem('spinCounter', String(spinCounter)); } catch(e){/*ignore*/ }
+}
+
+let spinning = false;
+let lastTickIndex = null;
+
+async function spinToIndex(chosenIndex){
+  if(spinning) return;
+  spinning = true;
+  ensureAudioCtx();
+  lastTickIndex = null;
+
+  const mid = (360 - (chosenIndex*degPer + degPer/2));
+  const current = currentDeg % 360;
+  let delta = ((mid - current) + 360) % 360;
+  const spins = 5 + Math.floor(Math.random()*3);
+  const jitter = (Math.random() - 0.5) * (degPer * 0.15);
+  const targetDeg = currentDeg + spins*360 + delta + jitter;
+  const duration = 4200 + Math.random()*900;
+  const startTime = performance.now();
+  const startDeg = currentDeg;
+
+  function animate(now){
+    const t = Math.min(1, (now - startTime)/duration);
+    const ease = 1 - Math.pow(1-t,3);
+    currentDeg = startDeg + (targetDeg - startDeg) * ease;
+    drawWheel(currentDeg);
+
+    const activeIdx = Math.floor(((360 - (currentDeg % 360) + 360) % 360) / degPer) % segmentCount;
+    if(activeIdx !== lastTickIndex){
+      playTick();
+      lastTickIndex = activeIdx;
+    }
+
+    if(t < 1) requestAnimationFrame(animate);
+    else finishSpin();
+  }
+  requestAnimationFrame(animate);
+
+  function finishSpin(){
+    const finalIdx = Math.floor(((360 - (currentDeg % 360) + 360) % 360) / degPer) % segmentCount;
+    const overlayFrames = 28;
+    let frameI = 0;
+    (function glow(){
+      const ph = (frameI / overlayFrames);
+      drawWheel(currentDeg);
+      ctx.save(); ctx.translate(cx,cy);
+      const sStart = (currentDeg + finalIdx*degPer) * Math.PI/180;
+      const sEnd = sStart + radPer;
+      ctx.beginPath(); ctx.moveTo(0,0); ctx.arc(0,0,radius+6, sStart, sEnd, false); ctx.closePath();
+      const glowAlpha = 0.85 * Math.exp(-3*ph);
+      ctx.fillStyle = `rgba(255,200,100,${glowAlpha})`;
+      ctx.fill();
+      ctx.restore();
+      frameI++;
+      if(frameI <= overlayFrames) requestAnimationFrame(glow);
+      else {
+        const rect = canvas.getBoundingClientRect();
+        const cxWin = rect.left + rect.width/2;
+        const cyWin = rect.top + rect.height/2;
+        burstConfetti(cxWin, cyWin);
+        playWin();
+        prizeText.textContent = prizes[finalIdx].text;
+        modal.classList.add('show');
+        resultEl.textContent = `Виграш: ${prizes[finalIdx].text}`;
+        // обновляем счётчик и сохраняем
+        updateSpinCounter();
+        setTimeout(()=>{ spinning = false; }, 800);
+      }
+    })();
+  }
+}
+
+// Обработчики
+spinBtn.addEventListener('click', ()=>{
+  if(spinning) return;
+  const idx = pickCustomIndex();
+  if (idx === -1) {
+    alert("Спроби закінчилися!");
+    return;
+  }
+  spinToIndex(idx);
+});
+
+closeModalBtn.addEventListener('click', ()=>{ modal.classList.remove('show'); });
+
+spinBtn.addEventListener('keydown', (e)=>{ if(e.key === 'Enter' || e.key === ' ') { e.preventDefault(); spinBtn.click(); } });
+
+drawWheel(0);
+</script>
+</body>
+</html>
